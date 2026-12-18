@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>ОффГруППис</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #ffffff);
+    --bg2: var(--tg-theme-secondary-bg-color, #f2f2f4);
+    --text: var(--tg-theme-text-color, #1b1b1b);
+    --hint: var(--tg-theme-hint-color, #8a8a8f);
+    --link: var(--tg-theme-link-color, #2a7ae2);
+    --btn: var(--tg-theme-button-color, #2a7ae2);
+    --btn-text: var(--tg-theme-button-text-color, #ffffff);
+    --danger: #d64545;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 19px; margin: 0 0 12px; font-weight: 600; }
+  h2 { font-size: 15px; margin: 20px 0 8px; color: var(--hint); font-weight: 500; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .muted { color: var(--hint); font-size: 13px; }
+  .link { color: var(--link); background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+  .chips { display: grid; gap: 6px; margin-bottom: 12px; }
+  .chips.c3 { grid-template-columns: repeat(3, 1fr); }
+  .chips.c2 { grid-template-columns: repeat(2, 1fr); }
+  .chip { padding: 9px 4px; border-radius: 10px; border: 1px solid transparent; background: var(--bg2); color: var(--text); font: inherit; font-size: 14px; text-align: center; cursor: pointer; }
+  .chip.on { border-color: var(--btn); color: var(--btn); font-weight: 600; }
+  .chip.edit.on { background: #e3f6d8; color: #2c6a10; border-color: #5aa52a; }
+  .chip.aux.on { background: #ececec; color: #444; border-color: #999; }
+  .chip.fail.on { background: #fde4e4; color: #8f1f1f; border-color: #d64545; }
+  label { display: block; font-size: 13px; color: var(--hint); margin: 0 0 6px; }
+  input, textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--bg2); background: var(--bg2); color: var(--text); font: inherit; font-size: 16px; margin-bottom: 12px; }
+  textarea { min-height: 72px; resize: vertical; }
+  .main { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: var(--btn); color: var(--btn-text); font: inherit; font-weight: 600; cursor: pointer; }
+  .main:disabled { opacity: .6; }
+  .second { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--bg2); background: none; color: var(--text); font: inherit; cursor: pointer; margin-top: 8px; }
+  .list { border-top: 1px solid var(--bg2); }
+  .item { padding: 10px 0; border-bottom: 1px solid var(--bg2); }
+  .item .acts { display: flex; gap: 14px; flex-shrink: 0; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 8px; margin-left: 6px; }
+  .tag.edit { background: #e3f6d8; color: #2c6a10; }
+  .tag.aux { background: #ececec; color: #444; }
+  .tag.fail { background: #fde4e4; color: #8f1f1f; }
+  .tag.meet { background: var(--bg2); color: var(--link); }
+  .err { color: var(--danger); font-size: 13px; margin: -6px 0 12px; min-height: 0; }
+  .toast { position: fixed; left: 16px; right: 16px; bottom: 16px; padding: 12px; border-radius: 10px; background: var(--text); color: var(--bg); text-align: center; display: none; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 14px; }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 14px; margin: 0; color: var(--text); }
+  .check input { width: auto; margin: 0; }
+  .request { font-size: 14px; margin-top: 4px; white-space: pre-wrap; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="app"><p class="muted">Загружаю…</p></div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* Сюда вставь адрес веб-приложения из Google (заканчивается на /exec) */
+const API = 'ВСТАВЬ_СЮДА_АДРЕС';
+
+const tg = window.Telegram && Telegram.WebApp;
+const app = document.getElementById('app');
+const TYPES = [['text', 'Новый текст'], ['edit', 'Редактура'], ['aux', 'Вспомогательное'], ['fail', 'День провален']];
+const TYPE_NAME = { text: 'текст', edit: 'редактура', aux: 'вспомогательное', fail: 'провал' };
+let S = null;
+let mode = 'snails';
+let ui = { date: null, type: 'text', editing: null, worksTab: 'list', changeName: false, newMarathon: false };
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in attrs || {}) {
+    if (k === 'class') e.className = attrs[k];
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]);
+    else if (k === 'checked' || k === 'disabled') e[k] = !!attrs[k];
+    else e.setAttribute(k, attrs[k]);
+  }
+  kids.flat().forEach(c => { if (c == null || c === false) return; e.append(c.nodeType ? c : document.createTextNode(String(c))); });
+  return e;
+}
+
+function put(...kids) { app.append(...kids.flat().filter(k => k != null && k !== false)); }
+
+function toast(text) {
+  const t = document.getElementById('toast');
+  t.textContent = text;
+  t.style.display = 'block';
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { t.style.display = 'none'; }, 1800);
+}
+
+async function api(action, data) {
+  const res = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action, initData: tg.initData }, data || {})) });
+  const out = await res.json();
+  if (!out.ok) throw new Error(out.error || 'Что-то пошло не так');
+  S = out;
+  return out;
+}
+
+function shift(key, days) {
+  const d = new Date(key + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+function dm(key) { return key.slice(8, 10) + '.' + key.slice(5, 7); }
+function fmt(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
+function openUrl(u) { if (tg && tg.openLink) tg.openLink(u); else window.open(u, '_blank'); }
+
+function render() {
+  app.innerHTML = '';
+  if (!S.myName || ui.changeName) return renderName();
+  if (mode === 'works') return renderWorks();
+  renderSnails();
+}
+
+/* ---------- выбор имени ---------- */
+function renderName() {
+  const err = el('div', { class: 'err' });
+  const input = el('input', { placeholder: 'Как подписать тебя в таблице', maxlength: '40' });
+  async function choose(name) {
+    if (!name.trim()) { err.textContent = 'Напиши имя'; return; }
+    try { await api('setName', { name }); ui.changeName = false; render(); }
+    catch (e) { err.textContent = e.message; }
+  }
+  put(
+    el('h1', {}, 'Кто ты в таблице?'),
+    el('p', { class: 'muted' }, 'Выбери своё имя один раз, дальше окно его запомнит.'),
+    el('div', { class: 'chips c2' }, S.names.map(n => el('button', { class: 'chip' + (n === S.myName ? ' on' : ''), onclick: () => choose(n) }, n))),
+    el('h2', {}, 'Меня нет в списке'),
+    input, err,
+    el('button', { class: 'main', onclick: () => choose(input.value) }, 'Добавить меня'),
+    S.myName ? el('button', { class: 'second', onclick: () => { ui.changeName = false; render(); } }, 'Отмена') : null
+  );
+}
+
+/* ---------- улиточки ---------- */
+function renderSnails() {
+  const ed = ui.editing;
+  if (!ui.date) ui.date = S.today;
+  const date = ed ? ed.date : ui.date;
+  const err = el('div', { class: 'err' });
+  const amount = el('input', { type: 'number', inputmode: 'numeric', placeholder: 'Сколько знаков', value: ed && ed.amount ? ed.amount : '' });
+  amount.addEventListener('input', () => { err.textContent = ''; });
+
+  const other = el('input', { type: 'date', max: S.today, value: date, class: 'hidden' });
+  other.addEventListener('change', () => { if (other.value) { ui.date = other.value; render(); } });
+  const quick = [[S.today, 'Сегодня'], [shift(S.today, 1), 'Вчера']];
+  const isQuick = quick.some(q => q[0] === date);
+
+  const save = el('button', { class: 'main' }, ed ? 'Сохранить изменения' : 'Сохранить');
+  save.onclick = async () => {
+    const n = Number(amount.value);
+    if (ui.type !== 'fail' && !(n > 0)) { err.textContent = 'Напиши число знаков'; return; }
+    save.disabled = true;
+    try {
+      if (ed) {
+        await api('editEntry', { date, type: ui.type, amount: n });
+        ui.editing = null; ui.type = 'text'; toast('Исправлено'); render();
+      } else {
+        await api('addEntry', { date, type: ui.type, amount: n });
+        toast('Записано!');
+        setTimeout(() => tg.close(), 900);
+      }
+    } catch (e) { err.textContent = e.message; save.disabled = false; }
+  };
+
+  put(
+    el('div', { class: 'row' }, el('h1', {}, ed ? 'Исправить ' + dm(date) : 'Марафон улиток'),
+      el('button', { class: 'link', onclick: () => { ui.changeName = true; render(); } }, S.myName + ' · сменить')),
+    ed ? null : el('div', {},
+      el('label', {}, 'Дата'),
+      el('div', { class: 'chips c3' },
+        quick.map(q => el('button', { class: 'chip' + (q[0] === date ? ' on' : ''), onclick: () => { ui.date = q[0]; render(); } }, q[1])),
+        el('button', { class: 'chip' + (isQuick ? '' : ' on'), onclick: () => { other.classList.remove('hidden'); try { other.showPicker && other.showPicker(); } catch (x) {} } }, isQuick ? 'Другая' : dm(date))),
+      other),
+    el('label', {}, 'Что писала'),
+    el('div', { class: 'chips c2' }, TYPES.map(t => el('button', { class: 'chip ' + t[0] + (ui.type === t[0] ? ' on' : ''), onclick: () => { ui.type = t[0]; render(); } }, t[1]))),
+    ui.type === 'fail' ? el('p', { class: 'muted' }, 'Клетка станет красной.') : el('div', {}, el('label', {}, 'Знаков'), amount),
+    err, save,
+    ed ? el('button', { class: 'second', onclick: () => { ui.editing = null; ui.type = 'text'; render(); } }, 'Отмена') : null,
+    el('button', { class: 'second', onclick: () => openUrl(S.tableUrl) }, 'Открыть таблицу'),
+    el('h2', {}, 'Мои записи'),
+    S.entries.length ? el('div', { class: 'list' }, S.entries.map(entryRow)) : el('p', { class: 'muted' }, 'Пока пусто.')
+  );
+  if (S.isAdmin && !ed) renderNewMarathon();
+}
+
+function renderNewMarathon() {
+  put(el('h2', {}, 'Для админов'));
+  if (!ui.newMarathon) {
+    put(el('button', { class: 'second', onclick: () => { ui.newMarathon = true; render(); } }, 'Новый марафон…'));
+    return;
+  }
+  const err = el('div', { class: 'err' });
+  const title = el('input', { placeholder: 'Название вкладки, например «Марафон январь»', maxlength: '80' });
+  const start = el('input', { type: 'date', value: S.today });
+  const checks = S.names.map(n => ({ n, box: el('input', { type: 'checkbox' }) }));
+  const extra = el('textarea', { placeholder: 'Новые имена через запятую' });
+  const go = el('button', { class: 'main' }, 'Создать вкладку');
+  go.onclick = () => {
+    const names = checks.filter(c => c.box.checked).map(c => c.n)
+      .concat(extra.value.split(',').map(x => x.trim()).filter(Boolean));
+    if (!start.value) { err.textContent = 'Выбери дату начала'; return; }
+    const run = async () => {
+      go.disabled = true;
+      try { await api('newMarathon', { title: title.value, start: start.value, names }); ui.newMarathon = false; toast('Новая вкладка создана'); render(); }
+      catch (e) { err.textContent = e.message; go.disabled = false; }
+    };
+    const q = 'Создать новую вкладку' + (names.length ? ' с ' + names.length + ' именами' : ' без имён') + '? Бот начнёт писать в неё. Старая вкладка останется в таблице.';
+    if (tg.showConfirm) tg.showConfirm(q, ok => { if (ok) run(); }); else if (confirm(q)) run();
+  };
+  put(
+    el('p', { class: 'muted' }, 'Сейчас бот пишет во вкладку «' + S.sheetName + '».'),
+    el('label', {}, 'Название'), title,
+    el('label', {}, 'Дата начала'), start,
+    el('label', {}, 'Участницы (можно никого не отмечать: каждая появится в таблице при первой записи)'),
+    el('div', { style: 'margin-bottom:12px' }, checks.map(c => el('label', { class: 'check', style: 'margin-bottom:6px' }, c.box, c.n))),
+    el('label', {}, 'Добавить имена'), extra,
+    err, go,
+    el('button', { class: 'second', onclick: () => { ui.newMarathon = false; render(); } }, 'Отмена')
+  );
+}
+
+function entryRow(e) {
+  return el('div', { class: 'item row' },
+    el('div', {}, dm(e.date) + ' · ', e.type === 'fail' ? '' : fmt(e.amount), e.type !== 'text' ? el('span', { class: 'tag ' + e.type }, TYPE_NAME[e.type]) : null),
+    el('div', { class: 'acts' },
+      el('button', { class: 'link', onclick: () => { ui.editing = e; ui.type = e.type; render(); window.scrollTo(0, 0); } }, 'изменить'),
+      el('button', { class: 'link', style: 'color: var(--danger)', onclick: () => removeEntry(e) }, 'удалить')));
+}
+
+function removeEntry(e) {
+  const go = async () => { try { await api('deleteEntry', { date: e.date }); toast('Удалено'); render(); } catch (x) { toast(x.message); } };
+  if (tg.showConfirm) tg.showConfirm('Удалить запись за ' + dm(e.date) + '?', ok => { if (ok) go(); });
+  else if (confirm('Удалить?')) go();
+}
+
+/* ---------- работы ---------- */
+function renderWorks() {
+  put(
+    el('div', { class: 'row' }, el('h1', {}, 'Работы'),
+      el('button', { class: 'link', onclick: () => { ui.changeName = true; render(); } }, S.myName + ' · сменить')),
+    el('div', { class: 'tabs' },
+      el('button', { class: 'chip' + (ui.worksTab === 'list' ? ' on' : ''), onclick: () => { ui.worksTab = 'list'; render(); } }, 'В обсуждении'),
+      el('button', { class: 'chip' + (ui.worksTab === 'add' ? ' on' : ''), onclick: () => { ui.worksTab = 'add'; render(); } }, 'Добавить'))
+  );
+  if (ui.worksTab === 'add') return renderAddWork();
+
+  if (S.isAdmin) renderMeetingField();
+  if (!S.works.length) { put(el('p', { class: 'muted' }, 'Сейчас ничего нет на обсуждении.')); return; }
+  put(el('div', { class: 'list' }, S.works.map(workRow)));
+}
+
+function workRow(w) {
+  const can = w.mine || S.isAdmin;
+  return el('div', { class: 'item' },
+    el('div', {}, el('button', { class: 'link', onclick: () => openUrl(w.url) }, '«' + w.title + '»'), ', ' + w.author,
+      w.meet ? el('span', { class: 'tag meet' }, 'на встречу') : null),
+    w.request ? el('div', { class: 'request muted' }, 'Запрос: ' + w.request) : null,
+    can ? el('div', { class: 'row', style: 'margin-top:8px' },
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: w.meet, onchange: ev => toggleMeet(w, ev.target.checked) }), 'На встречу'),
+      el('button', { class: 'link', style: 'color: var(--danger)', onclick: () => removeWork(w) }, 'убрать')) : null);
+}
+
+async function toggleMeet(w, on) {
+  try { await api('toggleMeet', { id: w.id, on }); toast(on ? 'Отмечено на встречу' : 'Снято со встречи'); render(); }
+  catch (e) { toast(e.message); render(); }
+}
+
+function removeWork(w) {
+  const go = async () => { try { await api('removeWork', { id: w.id }); toast('Работа убрана'); render(); } catch (e) { toast(e.message); } };
+  if (tg.showConfirm) tg.showConfirm('Убрать «' + w.title + '» из обсуждения?', ok => { if (ok) go(); });
+  else if (confirm('Убрать?')) go();
+}
+
+function renderMeetingField() {
+  const input = el('input', { value: S.meeting, placeholder: '25.12, 18:00, кафе «Липа»', maxlength: '300' });
+  const btn = el('button', { class: 'second' }, 'Сохранить дату и место');
+  btn.onclick = async () => { btn.disabled = true; try { await api('setMeeting', { text: input.value }); toast('Закреп во «Встречах» обновлён'); render(); } catch (e) { toast(e.message); btn.disabled = false; } };
+  put(el('label', {}, 'Ближайшая встреча (видят все в закрепе)'), input, btn, el('h2', {}, 'Список'));
+}
+
+function renderAddWork() {
+  const err = el('div', { class: 'err' });
+  const title = el('input', { placeholder: 'Название', maxlength: '200' });
+  const url = el('input', { type: 'url', placeholder: 'https://docs.google.com/…', maxlength: '500' });
+  const request = el('textarea', { placeholder: 'Что хочешь услышать? Например: верю ли я героине', maxlength: '1000' });
+  const save = el('button', { class: 'main' }, 'Добавить на обсуждение');
+  save.onclick = async () => {
+    if (!title.value.trim()) { err.textContent = 'Напиши название'; return; }
+    if (!/^https?:\/\//i.test(url.value.trim())) { err.textContent = 'Вставь ссылку на документ'; return; }
+    save.disabled = true;
+    try { await api('addWork', { title: title.value, url: url.value.trim(), request: request.value }); ui.worksTab = 'list'; toast('Работа добавлена'); render(); }
+    catch (e) { err.textContent = e.message; save.disabled = false; }
+  };
+  put(el('label', {}, 'Название'), title, el('label', {}, 'Ссылка на документ'), url,
+    el('label', {}, 'Запрос (можно оставить пустым)'), request, err, save);
+}
+
+/* ---------- старт ---------- */
+async function start() {
+  if (!tg || !tg.initData) { app.innerHTML = '<p>Открой это окно из группы в Telegram.</p>'; return; }
+  tg.ready();
+  tg.expand();
+  mode = tg.initDataUnsafe.start_param === 'works' ? 'works' : 'snails';
+  try { await api('init'); render(); }
+  catch (e) {
+    app.innerHTML = '';
+    put(el('p', {}, e.message), el('button', { class: 'main', onclick: start }, 'Попробовать ещё раз'));
+  }
+}
+start();
+</script>
+</body>
+</html>
