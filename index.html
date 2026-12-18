@@ -52,11 +52,13 @@
   .check input { width: auto; margin: 0; }
   .request { font-size: 14px; margin-top: 4px; white-space: pre-wrap; }
   .hidden { display: none; }
+  .pending { position: fixed; top: 8px; right: 12px; font-size: 12px; padding: 3px 10px; border-radius: 10px; background: var(--bg2); color: var(--hint); display: none; }
 </style>
 </head>
 <body>
 <div id="app"><p class="muted">Загружаю…</p></div>
 <div class="toast" id="toast"></div>
+<div class="pending" id="pending">сохраняю в таблицу…</div>
 
 <script>
 /* Сюда вставь адрес веб-приложения из Google (заканчивается на /exec) */
@@ -92,12 +94,54 @@ function toast(text) {
   toast.t = setTimeout(() => { t.style.display = 'none'; }, 1800);
 }
 
+async function apiRaw(action, data) {
+  const res = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action, initData: tg.initData }, data || {})) });
+  const out = await res.json();
+  if (!out.ok) throw new Error(out.error || 'Что-то пошло не так');
+  return out;
+}
+
 async function api(action, data) {
   const res = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action, initData: tg.initData }, data || {})) });
   const out = await res.json();
   if (!out.ok) throw new Error(out.error || 'Что-то пошло не так');
   if (out.names) { S = out; saveCache(out); }
   return out;
+}
+
+/* ---------- фоновая очередь записей ---------- */
+const queue = [];
+let busy = false;
+function setPending(on) {
+  document.getElementById('pending').style.display = on ? 'block' : 'none';
+  try { on ? tg.enableClosingConfirmation() : tg.disableClosingConfirmation(); } catch (e) {}
+}
+function enqueue(action, data) { queue.push({ action, data }); pump(); }
+async function pump() {
+  if (busy) return;
+  busy = true;
+  setPending(true);
+  while (queue.length) {
+    const job = queue[0];
+    try {
+      await apiRaw(job.action, job.data);
+      queue.shift();
+    } catch (e) {
+      queue.length = 0;
+      toast('Не сохранилось: ' + e.message);
+      try { await api('init'); } catch (x) {}
+      ui.editing = null;
+      render();
+    }
+  }
+  busy = false;
+  setPending(false);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function closeWhenSaved() {
+  if (busy) toast('Дожидаюсь сохранения…');
+  while (busy) await sleep(200);
+  tg.close();
 }
 
 function cacheKey() { try { return 'snails_' + tg.initDataUnsafe.user.id; } catch (e) { return 'snails'; } }
@@ -157,23 +201,24 @@ function renderSnails() {
 
   const label = ed ? 'Сохранить изменения' : 'Сохранить';
   const save = el('button', { class: 'main' }, label);
-  save.onclick = async () => {
+  save.onclick = () => {
     const n = Number(amount.value);
     if (ui.type !== 'fail' && !(n > 0)) { err.textContent = 'Напиши число знаков'; return; }
-    save.disabled = true;
-    save.textContent = 'Сохраняю…';
-    try {
-      if (ed) {
-        await api('editEntry', { date, type: ui.type, amount: n });
-        ui.editing = null; ui.type = 'text'; toast('Исправлено'); render();
-      } else {
-        await api('addEntry', { date, type: ui.type, amount: n });
-        applyLocal(date, ui.type, n);
-        toast(ui.type === 'fail' ? 'Записано: ' + dm(date) + ', провал' : 'Записано: ' + dm(date) + ', ' + fmt(n));
-        ui.type = 'text';
-        render();
-      }
-    } catch (e) { err.textContent = e.message; save.disabled = false; save.textContent = label; }
+    const type = ui.type;
+    if (ed) {
+      const e = S.entries.find(x => x.date === date);
+      if (e) { e.type = type; e.amount = type === 'fail' ? 0 : n; }
+      enqueue('editEntry', { date, type, amount: n });
+      ui.editing = null;
+      toast('Исправлено: ' + dm(date));
+    } else {
+      applyLocal(date, type, n);
+      enqueue('addEntry', { date, type, amount: n });
+      toast(type === 'fail' ? 'Записано: ' + dm(date) + ', провал' : 'Записано: ' + dm(date) + ', ' + fmt(n));
+    }
+    saveCache(S);
+    ui.type = 'text';
+    render();
   };
 
   put(
@@ -190,7 +235,7 @@ function renderSnails() {
     ui.type === 'fail' ? el('p', { class: 'muted' }, 'Клетка станет красной.') : el('div', {}, el('label', {}, 'Знаков'), amount),
     err, save,
     ed ? el('button', { class: 'second', onclick: () => { ui.editing = null; ui.type = 'text'; render(); } }, 'Отмена')
-       : el('button', { class: 'second', onclick: () => tg.close() }, 'Закрыть окно'),
+       : el('button', { class: 'second', onclick: closeWhenSaved }, 'Закрыть окно'),
     el('button', { class: 'second', onclick: () => openUrl(S.tableUrl) }, 'Открыть таблицу'),
     el('h2', {}, 'Мои записи'),
     S.entries.length ? el('div', { class: 'list' }, S.entries.map(entryRow)) : el('p', { class: 'muted' }, 'Пока пусто.')
@@ -257,7 +302,13 @@ function entryRow(e) {
 }
 
 function removeEntry(e) {
-  const go = async () => { try { await api('deleteEntry', { date: e.date }); toast('Удалено'); render(); } catch (x) { toast(x.message); } };
+  const go = () => {
+    S.entries = S.entries.filter(x => x.date !== e.date);
+    saveCache(S);
+    enqueue('deleteEntry', { date: e.date });
+    toast('Удалено: ' + dm(e.date));
+    render();
+  };
   if (tg.showConfirm) tg.showConfirm('Удалить запись за ' + dm(e.date) + '?', ok => { if (ok) go(); });
   else if (confirm('Удалить?')) go();
 }
