@@ -50,6 +50,7 @@
   .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 14px; }
   .check { display: flex; align-items: center; gap: 6px; font-size: 14px; margin: 0; color: var(--text); }
   .check input { width: auto; margin: 0; }
+  .total { padding: 10px 0; font-size: 16px; justify-content: flex-end; gap: 10px; }
   .request { font-size: 14px; margin-top: 4px; white-space: pre-wrap; }
   .hidden { display: none; }
   .pending { position: fixed; top: 8px; right: 12px; font-size: 12px; padding: 3px 10px; border-radius: 10px; background: var(--bg2); color: var(--hint); display: none; }
@@ -187,6 +188,13 @@ function renderName() {
 
 /* ---------- улиточки ---------- */
 function renderSnails() {
+  if (!S.sheetName) {
+    put(el('h1', {}, 'Марафон улиток'),
+      el('p', {}, 'Сейчас нет вкладки марафона.'),
+      S.isAdmin ? el('p', { class: 'muted' }, 'Создай её ниже.') : el('p', { class: 'muted' }, 'Скоро админ создаст новый марафон.'));
+    if (S.isAdmin) { ui.newMarathon = true; renderNewMarathon(); }
+    return;
+  }
   const ed = ui.editing;
   if (!ui.date) ui.date = S.today;
   const date = ed ? ed.date : ui.date;
@@ -207,7 +215,7 @@ function renderSnails() {
     const type = ui.type;
     if (ed) {
       const e = S.entries.find(x => x.date === date);
-      if (e) { e.type = type; e.amount = type === 'fail' ? 0 : n; }
+      if (e) { const was = e.amount; e.type = type; e.amount = type === 'fail' ? 0 : n; S.myTotal = (S.myTotal || 0) - was + e.amount; }
       enqueue('editEntry', { date, type, amount: n });
       ui.editing = null;
       toast('Исправлено: ' + dm(date));
@@ -238,7 +246,8 @@ function renderSnails() {
        : el('button', { class: 'second', onclick: closeWhenSaved }, 'Закрыть окно'),
     el('button', { class: 'second', onclick: () => openUrl(S.tableUrl) }, 'Открыть таблицу'),
     el('h2', {}, 'Мои записи'),
-    S.entries.length ? el('div', { class: 'list' }, S.entries.map(entryRow)) : el('p', { class: 'muted' }, 'Пока пусто.')
+    S.entries.length ? el('div', { class: 'list' }, S.entries.map(entryRow)) : el('p', { class: 'muted' }, 'Пока пусто.'),
+    el('div', { class: 'row total' }, el('span', { class: 'muted' }, 'Всего за марафон:'), el('b', {}, fmt(S.myTotal || 0)))
   );
   if (S.isAdmin && !ed) renderNewMarathon();
 }
@@ -285,6 +294,7 @@ function applyLocal(date, type, n) {
   if (type === 'fail') e.type = 'fail';
   else {
     e.amount += n;
+    S.myTotal = (S.myTotal || 0) + n;
     if (type === 'edit') e.type = 'edit';
     else if (type === 'aux' && (e.type === 'text' || e.type === 'fail')) e.type = 'aux';
     else if (e.type === 'fail') e.type = 'text';
@@ -304,6 +314,7 @@ function entryRow(e) {
 function removeEntry(e) {
   const go = () => {
     S.entries = S.entries.filter(x => x.date !== e.date);
+    S.myTotal = Math.max((S.myTotal || 0) - e.amount, 0);
     saveCache(S);
     enqueue('deleteEntry', { date: e.date });
     toast('Удалено: ' + dm(e.date));
