@@ -333,6 +333,7 @@ function workRow(w) {
   const can = w.mine || S.isAdmin;
   return el('div', { class: 'item' },
     el('div', {}, el('button', { class: 'link', onclick: () => openUrl(w.url) }, '«' + w.title + '»'), ', ' + w.author,
+      w.mine ? el('span', { class: 'tag edit' }, 'моя') : null,
       w.meet ? el('span', { class: 'tag meet' }, 'на встречу') : null),
     w.request ? el('div', { class: 'request muted' }, 'Запрос: ' + w.request) : null,
     can ? el('div', { class: 'row', style: 'margin-top:8px' },
@@ -380,7 +381,9 @@ async function start() {
   if (!tg || !tg.initData) { app.innerHTML = '<p>Открой это окно из группы в Telegram.</p>'; return; }
   tg.ready();
   tg.expand();
-  mode = tg.initDataUnsafe.start_param === 'works' ? 'works' : 'snails';
+  const sp = String(tg.initDataUnsafe.start_param || '');
+  mode = sp.indexOf('works') === 0 ? 'works' : 'snails';
+  if (sp === 'works_add') ui.worksTab = 'add';
   const cached = loadCache();
   if (cached && cached.myName) {
     S = cached;
