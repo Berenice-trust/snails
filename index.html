@@ -96,9 +96,14 @@ async function api(action, data) {
   const res = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action, initData: tg.initData }, data || {})) });
   const out = await res.json();
   if (!out.ok) throw new Error(out.error || 'Что-то пошло не так');
-  S = out;
+  if (out.names) { S = out; saveCache(out); }
   return out;
 }
+
+function cacheKey() { try { return 'snails_' + tg.initDataUnsafe.user.id; } catch (e) { return 'snails'; } }
+function saveCache(st) { try { localStorage.setItem(cacheKey(), JSON.stringify(st)); } catch (e) {} }
+function loadCache() { try { return JSON.parse(localStorage.getItem(cacheKey()) || 'null'); } catch (e) { return null; } }
+function localToday() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
 function shift(key, days) {
   const d = new Date(key + 'T12:00:00Z');
@@ -150,21 +155,25 @@ function renderSnails() {
   const quick = [[S.today, 'Сегодня'], [shift(S.today, 1), 'Вчера']];
   const isQuick = quick.some(q => q[0] === date);
 
-  const save = el('button', { class: 'main' }, ed ? 'Сохранить изменения' : 'Сохранить');
+  const label = ed ? 'Сохранить изменения' : 'Сохранить';
+  const save = el('button', { class: 'main' }, label);
   save.onclick = async () => {
     const n = Number(amount.value);
     if (ui.type !== 'fail' && !(n > 0)) { err.textContent = 'Напиши число знаков'; return; }
     save.disabled = true;
+    save.textContent = 'Сохраняю…';
     try {
       if (ed) {
         await api('editEntry', { date, type: ui.type, amount: n });
         ui.editing = null; ui.type = 'text'; toast('Исправлено'); render();
       } else {
         await api('addEntry', { date, type: ui.type, amount: n });
-        toast('Записано!');
-        setTimeout(() => tg.close(), 900);
+        applyLocal(date, ui.type, n);
+        toast(ui.type === 'fail' ? 'Записано: ' + dm(date) + ', провал' : 'Записано: ' + dm(date) + ', ' + fmt(n));
+        ui.type = 'text';
+        render();
       }
-    } catch (e) { err.textContent = e.message; save.disabled = false; }
+    } catch (e) { err.textContent = e.message; save.disabled = false; save.textContent = label; }
   };
 
   put(
@@ -180,7 +189,8 @@ function renderSnails() {
     el('div', { class: 'chips c2' }, TYPES.map(t => el('button', { class: 'chip ' + t[0] + (ui.type === t[0] ? ' on' : ''), onclick: () => { ui.type = t[0]; render(); } }, t[1]))),
     ui.type === 'fail' ? el('p', { class: 'muted' }, 'Клетка станет красной.') : el('div', {}, el('label', {}, 'Знаков'), amount),
     err, save,
-    ed ? el('button', { class: 'second', onclick: () => { ui.editing = null; ui.type = 'text'; render(); } }, 'Отмена') : null,
+    ed ? el('button', { class: 'second', onclick: () => { ui.editing = null; ui.type = 'text'; render(); } }, 'Отмена')
+       : el('button', { class: 'second', onclick: () => tg.close() }, 'Закрыть окно'),
     el('button', { class: 'second', onclick: () => openUrl(S.tableUrl) }, 'Открыть таблицу'),
     el('h2', {}, 'Мои записи'),
     S.entries.length ? el('div', { class: 'list' }, S.entries.map(entryRow)) : el('p', { class: 'muted' }, 'Пока пусто.')
@@ -222,6 +232,20 @@ function renderNewMarathon() {
     err, go,
     el('button', { class: 'second', onclick: () => { ui.newMarathon = false; render(); } }, 'Отмена')
   );
+}
+
+function applyLocal(date, type, n) {
+  let e = S.entries.find(x => x.date === date);
+  if (!e) { e = { date, amount: 0, type: 'text' }; S.entries.push(e); }
+  if (type === 'fail') e.type = 'fail';
+  else {
+    e.amount += n;
+    if (type === 'edit') e.type = 'edit';
+    else if (type === 'aux' && (e.type === 'text' || e.type === 'fail')) e.type = 'aux';
+    else if (e.type === 'fail') e.type = 'text';
+  }
+  S.entries.sort((a, b) => a.date < b.date ? 1 : -1);
+  saveCache(S);
 }
 
 function entryRow(e) {
@@ -306,7 +330,15 @@ async function start() {
   tg.ready();
   tg.expand();
   mode = tg.initDataUnsafe.start_param === 'works' ? 'works' : 'snails';
-  try { await api('init'); render(); }
+  const cached = loadCache();
+  if (cached && cached.myName) {
+    S = cached;
+    S.today = localToday();
+    render();
+    app.addEventListener('pointerdown', () => { ui.touched = true; }, { once: true });
+    app.addEventListener('input', () => { ui.touched = true; }, { once: true });
+  }
+  try { await api('init'); if (!cached || !cached.myName || !ui.touched) render(); }
   catch (e) {
     app.innerHTML = '';
     put(el('p', {}, e.message), el('button', { class: 'main', onclick: start }, 'Попробовать ещё раз'));
